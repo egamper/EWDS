@@ -79,7 +79,7 @@ copy "C:\temp\EWDS-GIT\EWDS.hta" C:\temp\WinPE-v2402\WinPE-AMD64\EWDS\EWDS.hta /
 copy "C:\temp\EWDS-GIT\EWDS.ps1" C:\temp\WinPE-v2402\WinPE-AMD64\EWDS\EWDS.ps1 /Y
 
 ECHO X:\EWDS\EWDS.hta >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
-ECHO X:\EWDS\EWDS.ps1 >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
+ECHO powershell.exe -ExecutionPolicy Bypass -File X:\EWDS\EWDS.ps1 >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
 ECHO. >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
 TYPE C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
 
