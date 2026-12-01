@@ -46,6 +46,8 @@ dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Prog
 dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\WinPE-WMI.cab"
 dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\en-us\WinPE-WMI_en-us.cab"
 dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /set-inputlocale:de-DE
+dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /set-inputlocale:it-IT
+
 
 REM https://docs.microsoft.com/en-us/surface/enable-surface-keyboard-for-windows-pe-deployment integrate Surface laptop keyboard drivers
 REM https://support.microsoft.com/it-it/surface/download-di-driver-e-firmware-per-surface-09bb2e09-2a4b-cb69-0951-078a7739e120 All drivers Surface
