@@ -393,6 +393,34 @@ $btnInstall.Add_Click({
         Write-Log "Vorlage     : $templateFile"
         if (-not (Test-Path $templateFile)) { throw "Unattend-Vorlage nicht gefunden: $templateFile" }
 
+        # Existiert das Computerkonto schon? Beim Domain-Join wird ein vorhandenes Konto
+        # wiederverwendet und NICHT in die OU aus der Unattend.xml verschoben.
+        try {
+            $root = New-DirEntry "LDAP://$($state.DNSDomain)"
+            $ds = New-Object System.DirectoryServices.DirectorySearcher($root)
+            $safe = $computerName.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29')
+            $ds.Filter = '(&(objectCategory=computer)(sAMAccountName=' + $safe + '$))'
+            $ds.SearchScope = [System.DirectoryServices.SearchScope]::Subtree
+            [void]$ds.PropertiesToLoad.Add('distinguishedName')
+            [void]$ds.PropertiesToLoad.Add('whenCreated')
+            $hit = $ds.FindOne()
+            if ($hit) {
+                $hitDn = [string]$hit.Properties['distinguishedname'][0]
+                $created = [string]$hit.Properties['whencreated'][0]
+                Write-Log "Computerkonto existiert bereits: $hitDn (erstellt: $created)" 'WARN'
+                $dcPart = 'DC=' + ($state.DNSDomain -replace '\.', ',DC=')
+                $expectedParent = $state.OU + ',' + $dcPart
+                if (-not $hitDn.EndsWith(',' + $expectedParent, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Write-Log "Das Konto liegt NICHT in der gewaehlten OU ($expectedParent) und wird beim Join dort nicht verschoben" 'WARN'
+                }
+            } else {
+                Write-Log "Computerkonto '$computerName' existiert noch nicht - wird beim Join neu angelegt" 'DEBUG'
+            }
+        }
+        catch {
+            Write-Log "Konto-Pruefung fehlgeschlagen: $($_.Exception.Message)" 'WARN'
+        }
+
         Copy-Item -Path $templateFile -Destination $UnattendPath -Force
         Write-Log "Vorlage kopiert nach $UnattendPath" 'DEBUG'
         $xml = [System.IO.File]::ReadAllText($UnattendPath)
@@ -403,7 +431,13 @@ $btnInstall.Add_Click({
         # XML-Sonderzeichen (&, <, >, ") in Benutzer/Passwort escapen
         $esc = { param($s) [System.Security.SecurityElement]::Escape($s) }
 
-        $xml = $xml.Replace('%OU%',            $state.OU).
+        # MachineObjectOU braucht den vollstaendigen DN inkl. DC=...-Teil
+        $dcPartFull = 'DC=' + ($state.DNSDomain -replace '\.', ',DC=')
+        $ouFull = $state.OU
+        if ($ouFull -notmatch '(^|,)\s*DC=') { $ouFull = $ouFull + ',' + $dcPartFull }
+        Write-Log "%OU% wird ersetzt durch: $ouFull"
+
+        $xml = $xml.Replace('%OU%',            $ouFull).
                     Replace('%USERDOMAIN%',    $state.DNSDomain).
                     Replace('%USERNAME%',      (& $esc $state.User)).
                     Replace('%USERPASSWORD%',  (& $esc $state.Password)).
@@ -412,6 +446,10 @@ $btnInstall.Add_Click({
                     Replace('%DNSDOMAIN%',     $state.DNSDomain).
                     Replace('%COMPUTERNAME%',  $computerName).
                     Replace('%MODEL%',         $state.DrvModel)
+
+        $moum = [regex]::Matches($xml, '<MachineObjectOU>(.*?)</MachineObjectOU>') | ForEach-Object { $_.Groups[1].Value }
+        if ($moum) { Write-Log "MachineObjectOU in Unattend.xml: $($moum -join ' | ')" 'INFO' }
+        else       { Write-Log 'Kein <MachineObjectOU> in der Unattend.xml gefunden' 'WARN' }
 
         $left = [regex]::Matches($xml, '%[A-Z]+%') | ForEach-Object { $_.Value } | Sort-Object -Unique
         if ($left) { Write-Log "Nicht ersetzte Platzhalter: $($left -join ' ')" 'WARN' }
