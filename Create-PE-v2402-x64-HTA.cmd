@@ -27,6 +27,7 @@ md C:\temp\Drivers\Storage
 md C:\temp\WinPE-v2402
 md C:\temp\WinPE-v2402\WinPE-AMD64
 
+rmdir /q /s C:\temp\EWDS-GIT
 git clone https://github.com/egamper/EWDS.git C:\temp\EWDS-GIT
 
 Dism /Cleanup-Mountpoints
