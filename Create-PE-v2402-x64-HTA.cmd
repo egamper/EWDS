@@ -52,7 +52,7 @@ dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Prog
 dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\en-us\WinPE-PowerShell_en-us.cab"
 
 dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /set-inputlocale:de-DE
-dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /set-inputlocale:it-IT
+REM dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /set-inputlocale:it-IT
 
 
 REM https://docs.microsoft.com/en-us/surface/enable-surface-keyboard-for-windows-pe-deployment integrate Surface laptop keyboard drivers
@@ -93,7 +93,7 @@ REM dism /Unmount-Wim /MountDir:"C:\temp\WinPE-v2402\WinPE-AMD64" /discard
 REM Make ISO
 copype amd64 C:\Temp\WinPE-v2402\ISO
 copy "C:\temp\WinPE-v2402\WinPE-v2402-AMD64.wim" "C:\temp\WinPE-v2402\ISO\media\sources\boot.wim" /Y
-MakeWinPEMedia /ISO C:\Temp\WinPE-v2402\ISO C:\temp\WinPE-v2402\WinPE-v2402-AMD64-HTA-v20250107.iso
+MakeWinPEMedia /ISO C:\Temp\WinPE-v2402\ISO C:\temp\WinPE-v2402\WinPE-v2402-AMD64-HTA-v20261201.iso
 
 Rufus.exe
 
