@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
     EWDS - PowerShell-Version des HTA (WinPE-Deployment mit AD-Login)
-    Voraussetzungen in WinPE: WinPE-WMI, WinPE-NetFx, WinPE-PowerShell
+    Voraussetzungen in WinPE: WinPE-WMI, WinPE-NetFx, WinPE-Scripting, WinPE-PowerShell
     (und ADSI-Support, siehe https://www.deploymentresearch.com/adding-adsi-support-for-winpe-10/)
 #>
 
@@ -12,9 +12,11 @@ Add-Type -AssemblyName System.DirectoryServices
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # ---------------------------------------------------------------- Einstellungen
+$Version       = '20271122'
 $AdminPassword = 'pa$$w0rd'          # Wert fuer %ADMINPASSWORD% (Single Quotes!)
 $UnattendPath  = 'X:\Unattend.xml'
 $DriveLetter   = 'M:'
+$LogFile       = 'X:\EWDS.log'       # zusaetzlich zum Log-Fenster; $null = keine Logdatei
 
 # ---------------------------------------------------------------- Zustand
 $state = @{
@@ -32,11 +34,12 @@ $state = @{
     Serial       = ''
     Entries      = [ordered]@{}   # OS-Name -> Zeile aus EWDS.ini
 }
+$script:Loading = $false
 
 # ---------------------------------------------------------------- GUI
 $form = New-Object System.Windows.Forms.Form
-$form.Text            = 'EWDS MSEG 20271122'
-$form.ClientSize      = New-Object System.Drawing.Size(580, 655)
+$form.Text            = "EWDS MSEG $Version"
+$form.ClientSize      = New-Object System.Drawing.Size(580, 700)
 $form.StartPosition   = 'CenterScreen'
 $form.BackColor       = [System.Drawing.Color]::FromArgb(242, 242, 242)
 $form.Font            = New-Object System.Drawing.Font('Arial', 9)
@@ -104,17 +107,35 @@ $txtLog.Multiline = $true
 $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = 'Vertical'
 $txtLog.Location = New-Object System.Drawing.Point(15, 385)
-$txtLog.Size = New-Object System.Drawing.Size(550, 255)
+$txtLog.Size = New-Object System.Drawing.Size(550, 300)
 $form.Controls.Add($txtLog)
 
-function Write-Log([string]$msg) {
-    $txtLog.AppendText($msg + [Environment]::NewLine)
+# ---------------------------------------------------------------- Logging
+# Level: INFO, OK, WARN, ERROR, DEBUG. Passwoerter werden nie geloggt.
+function Write-Log([string]$msg, [string]$level = 'INFO') {
+    $line = '[{0}] [{1}] {2}' -f (Get-Date -Format 'HH:mm:ss'), $level.PadRight(5), $msg
+    $txtLog.AppendText($line + [Environment]::NewLine)
+    if ($LogFile) {
+        try { [System.IO.File]::AppendAllText($LogFile, $line + [Environment]::NewLine) } catch {}
+    }
     [System.Windows.Forms.Application]::DoEvents()
+}
+
+function Write-LogError([string]$context, $err) {
+    $ex = $err.Exception
+    Write-Log "$context : $($ex.Message)" 'ERROR'
+    Write-Log "  Typ     : $($ex.GetType().FullName)" 'ERROR'
+    if ($ex.InnerException) { Write-Log "  Inner   : $($ex.InnerException.Message)" 'ERROR' }
+    if ($ex -is [System.Runtime.InteropServices.COMException]) {
+        Write-Log ('  HRESULT : 0x{0:X8}' -f $ex.ErrorCode) 'ERROR'
+    }
+    if ($err.InvocationInfo) { Write-Log "  Zeile   : $($err.InvocationInfo.ScriptLineNumber)" 'DEBUG' }
 }
 
 # ---------------------------------------------------------------- Hilfsfunktionen
 function New-DirEntry([string]$path) {
     # Bindet explizit mit den eingegebenen Credentials und erzwingt den Bind
+    Write-Log "LDAP-Bind: $path (als $($state.User)@$($state.DNSDomain))" 'DEBUG'
     $de = New-Object System.DirectoryServices.DirectoryEntry(
         $path, "$($state.User)@$($state.DNSDomain)", $state.Password,
         [System.DirectoryServices.AuthenticationTypes]::Secure)
@@ -123,48 +144,116 @@ function New-DirEntry([string]$path) {
 }
 
 function Update-Names {
+    if ($script:Loading) { return }
+
     $state.OS = [string]$cmbOS.SelectedItem
     $cmbName.Items.Clear()
     $cmbName.Text = ''
-    if (-not $state.OS) { return }
+    if (-not $state.OS) { Write-Log 'Kein OS ausgewaehlt' 'WARN'; return }
+
+    Write-Log "--- Lade Computerliste fuer OS: $($state.OS) ---"
 
     $parts = $state.Entries[$state.OS] -split '#'
+    if ($parts.Count -lt 2 -or -not $parts[1]) {
+        Write-Log "EWDS.ini-Eintrag '$($state.OS)' hat keine OU (Spalte 2)" 'ERROR'
+        return
+    }
     $state.OU = $parts[1]
     $dcPart = 'DC=' + ($state.DNSDomain -replace '\.', ',DC=')
     $ldap = "LDAP://$($state.DNSDomain)/$($state.OU),$dcPart"
+    Write-Log "OU      : $($state.OU)"
+    Write-Log "LDAP    : $ldap"
+    Write-Log "Serial  : '$($state.Serial)' (fuer Auto-Auswahl)"
 
     try {
         $ou = New-DirEntry $ldap
-        Write-Log 'OU OK'
+        $ouDn = ''; $ouClass = ''
+        try { $ouDn = [string]$ou.Properties['distinguishedName'].Value; $ouClass = [string]$ou.SchemaClassName } catch {}
+        Write-Log "OU OK -> DN=$ouDn, Klasse=$ouClass" 'OK'
 
-        foreach ($obj in $ou.Children) {
-            if ($obj.Name -like 'CN=*') {
-                $cn = [string]$obj.Properties['cn'][0]
-                $idx = $cmbName.Items.Add($cn)
+        # Objekte per DirectorySearcher lesen (eine Ebene unterhalb der OU)
+        $searcher = New-Object System.DirectoryServices.DirectorySearcher($ou)
+        $searcher.Filter      = '(objectClass=*)'
+        $searcher.SearchScope = [System.DirectoryServices.SearchScope]::OneLevel
+        $searcher.PageSize    = 1000
+        [void]$searcher.PropertiesToLoad.Add('name')
+        [void]$searcher.PropertiesToLoad.Add('distinguishedName')
+        [void]$searcher.PropertiesToLoad.Add('objectClass')
+        [void]$searcher.PropertiesToLoad.Add('serialNumber')
+        Write-Log "Suche   : Filter=$($searcher.Filter), Scope=OneLevel" 'DEBUG'
 
-                # Geraetenamen anhand der Seriennummer automatisch auswaehlen
-                if ($state.Serial -and
-                    [string]$obj.Properties['serialNumber'].Value -eq $state.Serial) {
-                    $cmbName.SelectedIndex = $idx
-                }
+        $results = $searcher.FindAll()
+        $total = 0; $count = 0; $skipped = 0; $matched = ''
+
+        foreach ($r in $results) {
+            $total++
+            $dn = ''
+            if ($r.Properties['distinguishedname'].Count -gt 0) { $dn = [string]$r.Properties['distinguishedname'][0] }
+            $cn = ''
+            if ($r.Properties['name'].Count -gt 0) { $cn = [string]$r.Properties['name'][0] }
+            $cls = ''
+            if ($r.Properties['objectclass'].Count -gt 0) { $cls = [string]($r.Properties['objectclass'][($r.Properties['objectclass'].Count - 1)]) }
+            $sn = ''
+            if ($r.Properties['serialnumber'].Count -gt 0) { $sn = [string]$r.Properties['serialnumber'][0] }
+
+            if (-not $dn.StartsWith('CN=', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $skipped++
+                Write-Log "  - uebersprungen (kein CN=): $dn [$cls]" 'DEBUG'
+                continue
             }
+            if (-not $cn) {
+                $skipped++
+                Write-Log "  - uebersprungen (kein Name): $dn" 'WARN'
+                continue
+            }
+
+            $idx = $cmbName.Items.Add($cn)
+            $count++
+            Write-Log "  + $cn [$cls] serial='$sn'" 'DEBUG'
+
+            # Geraetenamen anhand der Seriennummer automatisch auswaehlen
+            if ($state.Serial -and $sn -and $sn -eq $state.Serial) {
+                $cmbName.SelectedIndex = $idx
+                $matched = $cn
+            }
+        }
+        $results.Dispose()
+
+        Write-Log "Ergebnis: $total Objekte, $count Computer, $skipped uebersprungen" 'OK'
+        if ($matched) {
+            Write-Log "Auto-Auswahl per Seriennummer: $matched" 'OK'
+        } else {
+            Write-Log 'Keine Seriennummer-Uebereinstimmung - Name bitte waehlen oder eintippen' 'WARN'
+        }
+        if ($total -eq 0) {
+            Write-Log 'Die OU enthaelt keine Objekte direkt unterhalb (evtl. Unter-OU oder falscher OU-Pfad in EWDS.ini)' 'WARN'
         }
     }
     catch {
-        Write-Log "OU not found error: $($_.Exception.Message)"
+        Write-LogError 'OU-Abfrage fehlgeschlagen' $_
     }
 }
 
 # ---------------------------------------------------------------- Window_onLoad
 $form.Add_Shown({
+    Write-Log "=== EWDS MSEG $Version gestartet ==="
+    Write-Log "PowerShell $($PSVersionTable.PSVersion) | OS $([Environment]::OSVersion.Version) | Rechner $($env:COMPUTERNAME)" 'DEBUG'
+    if ($PSCommandPath) { Write-Log "Skript: $PSCommandPath" 'DEBUG' }
+    if ($LogFile) { Write-Log "Logdatei: $LogFile" 'DEBUG' }
+
     try {
-        $nics = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction Stop
+        $nics = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction Stop)
+        Write-Log "Netzwerkadapter mit IP: $($nics.Count)"
         foreach ($nic in $nics) {
+            Write-Log "  NIC: $($nic.Description)" 'DEBUG'
+            Write-Log "       IP=$($nic.IPAddress -join ', ') GW=$($nic.DefaultIPGateway -join ', ') DHCP=$($nic.DHCPEnabled) MAC=$($nic.MACAddress)" 'DEBUG'
+            Write-Log "       DNS=$($nic.DNSServerSearchOrder -join ', ') Suffix='$($nic.DNSDomain)'" 'DEBUG'
             if (-not $state.DNSDomain -and $nic.DNSDomain) { $state.DNSDomain = $nic.DNSDomain }
             if (-not $state.DNSServer -and $nic.DNSServerSearchOrder -and $nic.DNSServerSearchOrder[0]) {
                 $state.DNSServer = [string]$nic.DNSServerSearchOrder[0]
             }
         }
+        if ($nics.Count -eq 0) { Write-Log 'Kein Netzwerkadapter mit IP gefunden (Treiber/DHCP pruefen)' 'WARN' }
 
         $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
         $state.Model        = "$($cs.Model)".Trim()
@@ -175,27 +264,37 @@ $form.Add_Shown({
         $state.Serial = "$(@($enc)[0].SerialNumber)".Trim()
     }
     catch {
-        Write-Log "WMI error: $($_.Exception.Message)"
+        Write-LogError 'WMI-Abfrage fehlgeschlagen' $_
     }
 
     $txtDomain.Text = $state.DNSDomain      # vorbefuellt, kann ueberschrieben werden
 
-    Write-Log "Manufacturer:$($state.Manufacturer)"
-    Write-Log "Model:$($state.DrvModel)"
-    Write-Log "SN:$($state.Serial)"
-    Write-Log "DNS Domain:$($state.DNSDomain)"
-    Write-Log "DNS Server:$($state.DNSServer)"
+    Write-Log "Manufacturer : $($state.Manufacturer)"
+    Write-Log "Model        : $($state.Model)  (Ordner: $($state.DrvModel))"
+    Write-Log "Serial       : $($state.Serial)"
+    Write-Log "DNS Domain   : $($state.DNSDomain)"
+    Write-Log "DNS Server   : $($state.DNSServer)"
+    if (-not $state.DNSDomain) { Write-Log 'Keine DNS-Domain erkannt - bitte im Feld eintragen' 'WARN' }
 })
 
 # ---------------------------------------------------------------- Login
 $btnLogin.Add_Click({
-    $state.User     = $txtUser.Text
-    $state.Password = $txtPass.Text
+    Write-Log '--- Login ---'
+    $state.User      = $txtUser.Text.Trim()
+    $state.Password  = $txtPass.Text
     $state.DNSDomain = $txtDomain.Text.Trim()
 
-    if (-not $state.DNSDomain) {
-        Write-Log 'DNS Domain missing!'
-        return
+    if (-not $state.DNSDomain) { Write-Log 'DNS Domain fehlt!' 'ERROR'; return }
+    if (-not $state.User)      { Write-Log 'Username fehlt!' 'ERROR'; return }
+    Write-Log "Domain: $($state.DNSDomain) | User: $($state.User) | Passwortlaenge: $($state.Password.Length)"
+
+    # DNS-Aufloesung der Domain pruefen
+    try {
+        $ips = [System.Net.Dns]::GetHostAddresses($state.DNSDomain) | ForEach-Object { $_.IPAddressToString }
+        Write-Log "DNS-Aufloesung $($state.DNSDomain): $($ips -join ', ')" 'DEBUG'
+    }
+    catch {
+        Write-Log "DNS-Aufloesung fuer $($state.DNSDomain) fehlgeschlagen: $($_.Exception.Message)" 'WARN'
     }
 
     try {
@@ -203,10 +302,10 @@ $btnLogin.Add_Click({
         $null = New-DirEntry "LDAP://$($state.DNSDomain)"
     }
     catch {
-        Write-Log "AD login error: $($_.Exception.Message)"
+        Write-LogError 'AD login fehlgeschlagen' $_
         return
     }
-    Write-Log 'AD login OK'
+    Write-Log 'AD login OK' 'OK'
 
     try {
         $state.Path       = "\\$($state.DNSDomain)\DFS\software\EWDS\"
@@ -214,35 +313,60 @@ $btnLogin.Add_Click({
 
         # Netzlaufwerk verbinden
         $share = "\\$($state.DNSDomain)\DFS\software"
-        Write-Log "Try monting $share"
+        Write-Log "Verbinde $share als $DriveLetter"
         $out = & net.exe use $DriveLetter $share "/user:$($state.User)@$($state.DNSDomain)" $state.Password 2>&1
-        if ($LASTEXITCODE -ne 0) { throw ($out -join ' ') }
-        Write-Log 'OK'
+        $rc = $LASTEXITCODE
+        Write-Log "net use -> ExitCode $rc : $(($out | Out-String).Trim())" 'DEBUG'
+        if ($rc -ne 0) { throw "net use fehlgeschlagen (ExitCode $rc): $(($out | Out-String).Trim())" }
+        Write-Log 'Netzlaufwerk OK' 'OK'
 
         # Treiber-Modellordner anlegen
         if ($state.DrvModel) {
             $target = Join-Path $state.DriverPath $state.DrvModel
-            Write-Log "Create $target"
+            Write-Log "Erstelle Treiberordner: $target"
             foreach ($dir in @($state.DriverPath, $target, "$target\x64", "$target\x86")) {
+                $existed = Test-Path $dir
                 $null = New-Item -ItemType Directory -Path $dir -Force
+                Write-Log "  $dir $(if ($existed) { '(existierte bereits)' } else { '(neu angelegt)' })" 'DEBUG'
             }
+        } else {
+            Write-Log 'Kein Modellname - Treiberordner wird nicht angelegt' 'WARN'
         }
 
         # OS-Liste laden (Format: Name#OU#Unattend-Vorlage#Installationsbefehl)
+        $iniPath = $state.Path + 'EWDS.ini'
+        Write-Log "Lese $iniPath"
+        if (-not (Test-Path $iniPath)) { throw "EWDS.ini nicht gefunden: $iniPath" }
+
+        $script:Loading = $true
         $cmbOS.Items.Clear()
         $state.Entries.Clear()
-        foreach ($line in [System.IO.File]::ReadAllLines($state.Path + 'EWDS.ini')) {
+        $lineNo = 0
+        foreach ($line in [System.IO.File]::ReadAllLines($iniPath)) {
+            $lineNo++
             if ($line -ne '') {
                 $norm = $line.Replace('###', '#').Replace('##', '#')
-                $name = ($norm -split '#')[0]
+                $p = $norm -split '#'
+                $name = $p[0]
+                if ($state.Entries.Contains($name)) { Write-Log "  Zeile ${lineNo}: doppelter Name '$name' - letzter Eintrag gilt" 'WARN' }
                 $state.Entries[$name] = $norm
-                $null = $cmbOS.Items.Add($name)
+                if (-not $cmbOS.Items.Contains($name)) { $null = $cmbOS.Items.Add($name) }
+
+                if ($p.Count -lt 4) {
+                    Write-Log "  Zeile ${lineNo}: '$name' hat nur $($p.Count) von 4 Feldern" 'WARN'
+                } else {
+                    Write-Log "  OS '$name' | OU=$($p[1]) | Vorlage=$($p[2]) | Befehl=$($p[3])" 'DEBUG'
+                    if (-not (Test-Path $p[2])) { Write-Log "    Vorlage nicht gefunden: $($p[2])" 'WARN' }
+                }
             }
         }
+        $script:Loading = $false
+        Write-Log "$($cmbOS.Items.Count) OS-Eintraege geladen" 'OK'
         if ($cmbOS.Items.Count -gt 0) { $cmbOS.SelectedIndex = 0 }   # loest Update-Names aus
     }
     catch {
-        Write-Log "Error: $($_.Exception.Message)"
+        $script:Loading = $false
+        Write-LogError 'Fehler nach Login' $_
     }
 })
 
@@ -250,20 +374,31 @@ $cmbOS.Add_SelectedIndexChanged({ Update-Names })
 
 # ---------------------------------------------------------------- Install
 $btnInstall.Add_Click({
+    Write-Log '--- Install ---'
     $computerName = $cmbName.Text.Trim()
 
-    if (-not $state.OS -or -not $computerName) {
-        Write-Log 'Parameters missing!'
-        return
-    }
+    if (-not $state.OS)    { Write-Log 'Parameter fehlt: OS' 'ERROR'; return }
+    if (-not $computerName) { Write-Log 'Parameter fehlt: Computername' 'ERROR'; return }
 
     try {
         $parts           = $state.Entries[$state.OS] -split '#'
         $templateFile    = $parts[2]
         $installCommand  = $parts[3]
 
+        Write-Log "OS          : $($state.OS)"
+        Write-Log "Computername: $computerName"
+        Write-Log "OU          : $($state.OU)"
+        Write-Log "Domain      : $($state.DNSDomain)"
+        Write-Log "Modell      : $($state.DrvModel)"
+        Write-Log "Vorlage     : $templateFile"
+        if (-not (Test-Path $templateFile)) { throw "Unattend-Vorlage nicht gefunden: $templateFile" }
+
         Copy-Item -Path $templateFile -Destination $UnattendPath -Force
+        Write-Log "Vorlage kopiert nach $UnattendPath" 'DEBUG'
         $xml = [System.IO.File]::ReadAllText($UnattendPath)
+
+        $found = [regex]::Matches($xml, '%[A-Z]+%') | ForEach-Object { $_.Value } | Sort-Object -Unique
+        Write-Log "Platzhalter in Vorlage: $($found -join ' ')" 'DEBUG'
 
         # XML-Sonderzeichen (&, <, >, ") in Benutzer/Passwort escapen
         $esc = { param($s) [System.Security.SecurityElement]::Escape($s) }
@@ -278,13 +413,18 @@ $btnInstall.Add_Click({
                     Replace('%COMPUTERNAME%',  $computerName).
                     Replace('%MODEL%',         $state.DrvModel)
 
-        [System.IO.File]::WriteAllText($UnattendPath, $xml, (New-Object System.Text.UTF8Encoding($false)))
+        $left = [regex]::Matches($xml, '%[A-Z]+%') | ForEach-Object { $_.Value } | Sort-Object -Unique
+        if ($left) { Write-Log "Nicht ersetzte Platzhalter: $($left -join ' ')" 'WARN' }
 
-        Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$installCommand`""
-        Write-Log "cmd.exe /c `"$installCommand`""
+        [System.IO.File]::WriteAllText($UnattendPath, $xml, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Log "Unattend.xml geschrieben ($((Get-Item $UnattendPath).Length) Bytes)" 'OK'
+
+        Write-Log "Starte: cmd.exe /c `"$installCommand`""
+        $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$installCommand`"" -PassThru
+        Write-Log "Prozess gestartet (PID $($proc.Id))" 'OK'
     }
     catch {
-        Write-Log "Install error: $($_.Exception.Message)"
+        Write-LogError 'Install fehlgeschlagen' $_
     }
 })
 
