@@ -66,7 +66,7 @@
             </OOBE>
             <UserAccounts>
                 <AdministratorPassword>
-                    <Value>s3tAfgPwh!</Value>
+                    <Value>%ADMINPASSWORD%</Value>
                     <PlainText>true</PlainText>
                 </AdministratorPassword>
             </UserAccounts>
