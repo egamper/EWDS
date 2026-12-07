@@ -40,10 +40,10 @@ dism /Unmount-Wim /MountDir:"C:\temp\WinPE-v2402\WinPE-AMD64" /discard
 dism /Mount-Wim /WimFile:"C:\temp\WinPE-v2402\WinPE-v2402-AMD64.wim" /Index:1 /MountDir:"C:\temp\WinPE-v2402\WinPE-AMD64"
 
 
-dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\WinPE-HTA.cab" 
-dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\en-us\WinPE-HTA_en-us.cab"
-dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\WinPE-Scripting.cab"
-dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\en-us\WinPE-Scripting_en-us.cab"
+REM dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\WinPE-HTA.cab" 
+REM dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\en-us\WinPE-HTA_en-us.cab"
+REM dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\WinPE-Scripting.cab"
+REM dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\en-us\WinPE-Scripting_en-us.cab"
 dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\WinPE-WMI.cab"
 dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Package /PackagePath:"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\WinPE_OCs\en-us\WinPE-WMI_en-us.cab"
 
@@ -76,10 +76,10 @@ dism /image:"C:\temp\WinPE-v2402\WinPE-AMD64" /Add-Driver /driver:"c:\temp\ADSI\
 md C:\temp\WinPE-v2402\WinPE-AMD64\EWDS
 
 REM ---------------------------------------------------------------------------------------
-copy "C:\temp\EWDS-GIT\EWDS.hta" C:\temp\WinPE-v2402\WinPE-AMD64\EWDS\EWDS.hta /Y
+REM copy "C:\temp\EWDS-GIT\EWDS.hta" C:\temp\WinPE-v2402\WinPE-AMD64\EWDS\EWDS.hta /Y
 copy "C:\temp\EWDS-GIT\EWDS.ps1" C:\temp\WinPE-v2402\WinPE-AMD64\EWDS\EWDS.ps1 /Y
 
-ECHO X:\EWDS\EWDS.hta >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
+REM ECHO X:\EWDS\EWDS.hta >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
 ECHO powershell.exe -ExecutionPolicy Bypass -File X:\EWDS\EWDS.ps1 >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
 ECHO. >> C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
 TYPE C:\temp\WinPE-v2402\WinPE-AMD64\windows\System32\startnet.cmd
